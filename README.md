@@ -1,6 +1,6 @@
 # EazApply
 
-[Watch the YouTube demo](https://www.youtube.com/watch?v=4bEn4I3vJm8)
+**[Try it live → eazapply.vercel.app](https://eazapply.vercel.app/)** · [Watch the YouTube demo](https://www.youtube.com/watch?v=4bEn4I3vJm8)
 
 EazApply tailors a resume to a job posting. Paste a job link and upload your existing resume PDFs. EazApply drafts a tailored resume using only facts from those PDFs, scores it against the role, revises it, and returns a typeset PDF. It runs as a web app on Vercel, or as a command-line tool.
 
