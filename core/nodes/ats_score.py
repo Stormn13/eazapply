@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from typing import Any
 
 from langchain_core.prompts import ChatPromptTemplate
@@ -51,7 +52,9 @@ def ats_score(state: ResumeState, config: RunnableConfig | None = None) -> dict[
             "fabricated or unsupported claims. Give concise, actionable improvements grounded "
             "only in facts already present in the resume. Return only valid JSON with exactly "
             'these keys: {{"score": number, "feedback": ["actionable improvement"]}}. '
-            "Use an empty feedback array when there is no meaningful improvement to suggest."
+            "Use an empty feedback array when there is no meaningful improvement to suggest. "
+            "Today's date is {today}. Dates on or before today are in the past: never treat them "
+            "as future, suspicious, or a reason to lower the score."
         ),
         (
             "human",
@@ -61,6 +64,7 @@ def ats_score(state: ResumeState, config: RunnableConfig | None = None) -> dict[
     response = (prompt | get_model(config)).invoke({
         "job_description": job_description,
         "resume": resume,
+        "today": date.today().isoformat(),
     })
     score, feedback = _parse_ats_result(response.content)
 
@@ -85,19 +89,26 @@ ATS_MIN_IMPROVEMENT = 0.1
 ATS_MAX_ITERATIONS = 5
 
 
-def route_after_ats_score(state: ResumeState) -> str:
-    history = state.get("ats_score_history", [])
+def stop_reason(history: list[float], iteration: int) -> str | None:
+    """Why the revision loop should stop now, or None to keep revising."""
     if not history:
         raise ValueError("ATS routing requires a score history.")
 
     current_score = history[-1]
-    iteration = state.get("resume_iteration", 0)
-    reached_target = current_score >= ATS_TARGET_SCORE
-    no_meaningful_improvement = len(history) > 1 and (
-        current_score - history[-2] < ATS_MIN_IMPROVEMENT
-    )
-    reached_iteration_cap = iteration >= ATS_MAX_ITERATIONS
+    if current_score >= ATS_TARGET_SCORE:
+        return f"reached the target score ({ATS_TARGET_SCORE:g})"
+    if len(history) > 1:
+        previous = history[-2]
+        if current_score < previous:
+            return f"score dropped ({previous:.1f} → {current_score:.1f}); keeping the best draft"
+        if current_score - previous < ATS_MIN_IMPROVEMENT:
+            return f"score didn't improve ({previous:.1f} → {current_score:.1f})"
+    if iteration >= ATS_MAX_ITERATIONS:
+        return f"reached the {ATS_MAX_ITERATIONS}-draft limit"
+    return None
 
-    if reached_target or no_meaningful_improvement or reached_iteration_cap:
-        return "generate_latex"
-    return "revise_resume"
+
+def route_after_ats_score(state: ResumeState) -> str:
+    history = state.get("ats_score_history", [])
+    reason = stop_reason(history, state.get("resume_iteration", 0))
+    return "revise_resume" if reason is None else "generate_latex"

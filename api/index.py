@@ -307,12 +307,13 @@ def score(body: ScoreRequest, request: Request):
         {"jd": body.jd, "resume_text": body.resume_text, "ats_score_history": body.score_history},
     )
     history = result["ats_score_history"]
-    route = ats_score.route_after_ats_score({"ats_score_history": history, "resume_iteration": len(history)})
+    reason = ats_score.stop_reason(history, len(history))
     return {
         "score": result["ats_score"],
         "feedback": result["ats_feedback"],
         "score_history": history,
-        "next": "revise" if route == "revise_resume" else "finish",
+        "next": "revise" if reason is None else "finish",
+        "stop_reason": reason,
     }
 
 

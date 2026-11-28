@@ -1,3 +1,5 @@
+from datetime import date
+
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableConfig
@@ -24,7 +26,9 @@ def jd_to_resume(state: ResumeState, config: RunnableConfig | None = None):
             "unless a source resume supports it. When revising a draft, preserve accurate facts "
             "and apply only feedback supported by the source resumes. Return only the finished "
             "resume. Do not include "
-            "an introduction, analysis, match table, assumptions, or follow-up advice."
+            "an introduction, analysis, match table, assumptions, or follow-up advice. "
+            "Today's date is {today}. Dates on or before today are in the past: never treat them "
+            "as future, suspicious, or something to hide or reword."
         ),
         (
             "human",
@@ -44,6 +48,7 @@ def jd_to_resume(state: ResumeState, config: RunnableConfig | None = None):
 
     response = chain.invoke({
         "source_resumes": source_text,
+        "today": date.today().isoformat(),
         "job_description": state["jd"],  # type: ignore
         "current_resume": current_resume,
         "ats_feedback": "\n".join(f"- {item}" for item in feedback) or "None; create the first draft.",

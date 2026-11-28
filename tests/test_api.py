@@ -129,12 +129,13 @@ class ApiTests(unittest.TestCase):
         )
         self.assertEqual(
             response.json(),
-            {"score": 8.0, "feedback": ["Add metrics"], "score_history": [7.0, 8.0], "next": "revise"},
+            {"score": 8.0, "feedback": ["Add metrics"], "score_history": [7.0, 8.0], "next": "revise", "stop_reason": None},
         )
 
         self.reply = json.dumps({"score": 9.6, "feedback": []})
         response = self.client.post("/api/score", json={"jd": "Python role", "resume_text": "Draft"})
         self.assertEqual(response.json()["next"], "finish")
+        self.assertEqual(response.json()["stop_reason"], "reached the target score (9.5)")
 
     def test_score_refuses_runs_past_the_draft_limit(self) -> None:
         response = self.client.post(

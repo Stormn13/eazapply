@@ -110,6 +110,7 @@ export interface ScoreResult {
   feedback: string[];
   score_history: number[];
   next: "revise" | "finish";
+  stop_reason: string | null;
 }
 
 export const scoreResume = (body: { jd: string; resume_text: string; score_history: number[] }) =>

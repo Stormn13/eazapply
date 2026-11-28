@@ -36,6 +36,7 @@ export interface Run {
   jd?: string;
   drafts: Draft[];
   next?: "revise" | "finish";
+  stopReason?: string;
   latex?: string;
   filename?: string;
   repairs: number;
@@ -141,8 +142,9 @@ export async function advance(start: Run, files: File[], update: (run: Run) => v
         const history = run.drafts.flatMap((draft) => (draft.score === undefined ? [] : [draft.score]));
         const result = await scoreResume({ jd: run.jd!, resume_text: last.text, score_history: history });
         const drafts = [...run.drafts.slice(0, -1), { ...last, score: result.score, feedback: result.feedback }];
-        commit({ drafts, next: result.next });
+        commit({ drafts, next: result.next, stopReason: result.stop_reason ?? undefined });
         amend(` ATS ${result.score.toFixed(1)}/10`);
+        if (result.next === "finish" && result.stop_reason) say(`> stopping: ${result.stop_reason}`);
       }
     }
 

@@ -3,6 +3,7 @@ import socket
 import subprocess
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -63,6 +64,27 @@ class AtsWorkflowTests(unittest.TestCase):
         for state, expected in cases:
             with self.subTest(state=state):
                 self.assertEqual(ats_node.route_after_ats_score(state), expected)
+
+    def test_stop_reason_explains_why_the_loop_ends(self) -> None:
+        self.assertIsNone(ats_node.stop_reason([7.0, 8.0], 2))
+        self.assertEqual(ats_node.stop_reason([9.6], 1), "reached the target score (9.5)")
+        self.assertEqual(ats_node.stop_reason([3.0, 3.0], 2), "score didn't improve (3.0 → 3.0)")
+        self.assertEqual(ats_node.stop_reason([8.0, 7.5], 2), "score dropped (8.0 → 7.5); keeping the best draft")
+        self.assertEqual(ats_node.stop_reason([5, 6, 7, 8, 9], 5), "reached the 5-draft limit")
+
+    def test_scoring_and_drafting_prompts_know_today(self) -> None:
+        today = date.today().isoformat()
+        prompts = []
+
+        def capture(prompt_value):
+            prompts.append(prompt_value.to_messages()[0].content)
+            return AIMessage(content=json.dumps({"score": 7, "feedback": []}))
+
+        ats_node.ats_score({"jd": "Role", "resume_text": "Draft"}, config_for(capture))
+        draft_node.jd_to_resume({"jd": "Role", "source_text": "Facts"}, config_for(lambda p: prompts.append(p.to_messages()[0].content) or "Draft"))
+        self.assertEqual(len(prompts), 2)
+        for system in prompts:
+            self.assertIn(f"Today's date is {today}", system)
 
     def test_revision_uses_feedback_and_supplied_source_text(self) -> None:
         captured = {}

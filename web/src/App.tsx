@@ -8,6 +8,7 @@ const MAX_FILES = 5;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 const KEY_ERRORS = new Set(["rate_limited", "key_rejected", "key_missing", "llm_unavailable"]);
 const REPO_URL = "https://github.com/Stormn13/eazapply";
+const LOW_MATCH_SCORE = 5;
 // Shown until /api/providers answers (or if it can't be reached).
 const FALLBACK_PROVIDERS: ProviderInfo[] = [
   { id: "gemini", label: "Gemini", model: "", shared_key: true, key_url: "https://aistudio.google.com/apikey" },
@@ -343,6 +344,16 @@ export function App() {
               </ol>
             </Window>
 
+            {run.jd && (
+              <Window title="job.md" className="job">
+                <details open={run.status !== "done"}>
+                  <summary>What the model read from the job posting</summary>
+                  <div className="job__text">{run.jd}</div>
+                </details>
+                <p className="hint">If this isn't the job you linked, the page probably needs a login or loads with JavaScript. Try another link.</p>
+              </Window>
+            )}
+
             {run.status === "error" && run.error && (
               <Window title="error.txt" tone="alert">
                 <p className="error-message">{run.error.message}</p>
@@ -385,6 +396,13 @@ export function App() {
                 </Window>
 
                 <Window title="ats_report.txt" className="report">
+                  {best?.score !== undefined && best.score < LOW_MATCH_SCORE && (
+                    <div className="notice" role="note">
+                      <strong>Low match ({best.score.toFixed(1)}/10).</strong> This role asks for things your PDFs don't show,
+                      and rewording can't add them. See the feedback below. A role closer to your background will score
+                      higher.
+                    </div>
+                  )}
                   <p className="label">Score per draft</p>
                   <ol className="scores">
                     {run.drafts.map((draft, index) =>
