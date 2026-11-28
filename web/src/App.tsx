@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from "react";
-import { KEY_STORAGE } from "./api";
+import { fetchProviders, getKey, getProvider, setKey, setProvider, type ProviderInfo } from "./api";
 import { HeroArt } from "./HeroArt";
 import { advance, bestDraft, loadRun, needsFiles, newRun, pdfBlob, saveRun, type Run } from "./run";
 import { Window } from "./Window";
 
 const MAX_FILES = 5;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
-const KEY_ERRORS = new Set(["rate_limited", "key_rejected", "key_missing"]);
+const KEY_ERRORS = new Set(["rate_limited", "key_rejected", "key_missing", "llm_unavailable"]);
 const REPO_URL = "https://github.com/Stormn13/eazapply";
+// Shown until /api/providers answers (or if it can't be reached).
+const FALLBACK_PROVIDERS: ProviderInfo[] = [
+  { id: "gemini", label: "Gemini", model: "", shared_key: true, key_url: "https://aistudio.google.com/apikey" },
+  { id: "llm7", label: "LLM7", model: "", shared_key: true, key_url: "https://llm7.io" },
+];
 
 function initialRun(): Run | null {
   const run = loadRun();
@@ -29,7 +34,9 @@ export function App() {
   const [filesChanged, setFilesChanged] = useState(false);
   const [fileError, setFileError] = useState("");
   const [dragging, setDragging] = useState(false);
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem(KEY_STORAGE) ?? "");
+  const [providers, setProviders] = useState<ProviderInfo[]>(FALLBACK_PROVIDERS);
+  const [providerId, setProviderId] = useState(() => getProvider() ?? FALLBACK_PROVIDERS[0].id);
+  const [apiKey, setApiKey] = useState(() => getKey(providerId));
   const [showKey, setShowKey] = useState(false);
   const keyInput = useRef<HTMLInputElement>(null);
   const urlInput = useRef<HTMLInputElement>(null);
@@ -50,10 +57,29 @@ export function App() {
     logEnd.current?.scrollIntoView({ block: "nearest" });
   }, [run?.log.length]);
 
+  useEffect(() => {
+    fetchProviders()
+      .then(({ default: fallback, providers: list }) => {
+        setProviders(list);
+        const stored = getProvider();
+        const chosen = list.some((p) => p.id === stored) ? stored! : fallback;
+        chooseProvider(chosen);
+      })
+      .catch(() => setProvider(getProvider() ?? FALLBACK_PROVIDERS[0].id));
+  }, []);
+
+  const provider = providers.find((p) => p.id === providerId) ?? providers[0];
+
+  function chooseProvider(id: string) {
+    setProvider(id);
+    setProviderId(id);
+    setApiKey(getKey(id));
+    setShowKey(false);
+  }
+
   function saveKey(value: string) {
     setApiKey(value);
-    if (value.trim()) localStorage.setItem(KEY_STORAGE, value.trim());
-    else localStorage.removeItem(KEY_STORAGE);
+    setKey(providerId, value);
   }
 
   function addFiles(incoming: FileList | null) {
@@ -83,7 +109,8 @@ export function App() {
 
   const canReuseSources = Boolean(run?.sourceText !== undefined && !filesChanged);
   const hasSources = files.length > 0 || canReuseSources;
-  const canStart = !running && url.trim().length > 0 && hasSources;
+  const needsOwnKey = !provider.shared_key && !apiKey.trim();
+  const canStart = !running && url.trim().length > 0 && hasSources && !needsOwnKey;
 
   function start(event?: FormEvent) {
     event?.preventDefault();
@@ -225,24 +252,44 @@ export function App() {
                   <p className="hint">Using the PDFs from your last run: {run?.sourceFiles?.join(", ")}.</p>
                 )}
                 <p className="privacy">
-                  Your files are sent to LLM7 (writing) and latex.ytotech.com (PDF rendering) and aren't stored by us.
+                  Your files are sent to {provider.label} (writing) and latex.ytotech.com (PDF rendering) and aren't stored by
+                  us.
                 </p>
               </Window>
             </div>
 
             <Window title="settings.cfg" className="settings">
-              <label className="label" htmlFor="llm7-key">
-                Your LLM7 API key <span className="optional">optional</span>
+              <label className="label" htmlFor="provider">
+                AI provider
+              </label>
+              <select
+                id="provider"
+                className="field"
+                value={providerId}
+                onChange={(event) => chooseProvider(event.target.value)}
+                disabled={running}
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                    {p.model && p.model !== "default" ? ` (${p.model})` : ""}
+                  </option>
+                ))}
+              </select>
+              <p className="hint">If one provider is busy or rate-limited, switch and resume.</p>
+
+              <label className="label label--spaced" htmlFor="api-key">
+                Your {provider.label} API key <span className="optional">{provider.shared_key ? "optional" : "required"}</span>
               </label>
               <div className="key-row">
                 <input
                   ref={keyInput}
-                  id="llm7-key"
+                  id="api-key"
                   className="field"
                   type={showKey ? "text" : "password"}
                   autoComplete="off"
                   spellCheck={false}
-                  placeholder="Leave empty to use the shared key"
+                  placeholder={provider.shared_key ? "Leave empty to use the shared key" : `Paste your ${provider.label} key`}
                   value={apiKey}
                   onChange={(event) => saveKey(event.target.value)}
                 />
@@ -251,16 +298,19 @@ export function App() {
                 </button>
               </div>
               <p className="hint">
-                Stored in this browser only and sent with each request. Our server never saves it. Runs on the shared key are
-                limited; your own key has no limit. Get one at{" "}
-                <a href="https://llm7.io" target="_blank" rel="noreferrer">
-                  llm7.io
+                Stored in this browser only and sent with each request. Our server never saves it.
+                {provider.shared_key
+                  ? " Runs on the shared key are limited; your own key has no limit."
+                  : " This server has no shared key for this provider."}{" "}
+                Get one at{" "}
+                <a href={provider.key_url} target="_blank" rel="noreferrer">
+                  {new URL(provider.key_url).hostname}
                 </a>
                 .
               </p>
               {apiKey && (
                 <button type="button" className="link-button" onClick={() => saveKey("")}>
-                  Forget my key
+                  Forget my {provider.label} key
                 </button>
               )}
             </Window>
@@ -271,7 +321,9 @@ export function App() {
               {running ? "Running…" : run?.status === "done" ? "Run again ▸" : "Generate ▸"}
             </button>
             {!running && !canStart && (
-              <span className="hint">{!url.trim() ? "Add a job link" : "Add at least one PDF"} to start.</span>
+              <span className="hint">
+                {!url.trim() ? "Add a job link" : !hasSources ? "Add at least one PDF" : `Add your ${provider.label} key`} to start.
+              </span>
             )}
           </div>
         </form>
@@ -294,7 +346,7 @@ export function App() {
             {run.status === "error" && run.error && (
               <Window title="error.txt" tone="alert">
                 <p className="error-message">{run.error.message}</p>
-                {KEY_ERRORS.has(run.error.code) && <p className="hint">Add your own LLM7 key in settings.cfg above, then resume.</p>}
+                {KEY_ERRORS.has(run.error.code) && <p className="hint">Add your own key or switch provider in settings.cfg above, then resume.</p>}
                 {run.error.log && (
                   <details>
                     <summary>Compiler log</summary>

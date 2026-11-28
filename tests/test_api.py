@@ -1,4 +1,5 @@
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -44,10 +45,10 @@ class ApiTests(unittest.TestCase):
         self.client = TestClient(api.app)
         api.compile_limiter = api.SlidingWindowLimiter(api.COMPILE_LIMIT, api.COMPILE_WINDOW_SECONDS)
         self.models = []
-        patcher = patch.object(api, "default_model", side_effect=lambda: self._next_model("server"))
+        patcher = patch.object(api, "default_model", side_effect=lambda provider_id=None: self._next_model(f"server:{provider_id}"))
         patcher.start()
         self.addCleanup(patcher.stop)
-        patcher = patch.object(api, "create_llm7_model", side_effect=lambda key: self._next_model(key))
+        patcher = patch.object(api, "create_model", side_effect=lambda provider_id, key: self._next_model(f"{provider_id}:{key}"))
         patcher.start()
         self.addCleanup(patcher.stop)
         self.reply = "ok"
@@ -97,11 +98,11 @@ class ApiTests(unittest.TestCase):
         with patch.object(api, "fetch_page_text", return_value="Job page text " * 50):
             first = self.client.post("/api/jd", json={"url": "https://jobs.example/1"})
             second = self.client.post(
-                "/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM7-Key": "user-key"}
+                "/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM-Key": "user-key"}
             )
         self.assertEqual(first.json(), {"jd": "- Python\n- APIs"})
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(self.models, ["server", "user-key"])
+        self.assertEqual(self.models, [f"server:{api.default_provider_id()}", f"{api.default_provider_id()}:user-key"])
 
     # -- draft / score loop
 
@@ -156,10 +157,42 @@ class ApiTests(unittest.TestCase):
             patch.object(api.jd_extraction, "jd_extraction", side_effect=error),
         ):
             response = self.client.post(
-                "/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM7-Key": "secret-user-key"}
+                "/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM-Key": "secret-user-key"}
             )
         self.assertError(response, 401, "key_rejected")
         self.assertNotIn("secret-user-key", response.text)
+
+    def test_provider_header_selects_provider(self) -> None:
+        with patch.object(api, "fetch_page_text", return_value="Job page text " * 50):
+            self.client.post("/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM-Provider": "llm7"})
+            self.client.post(
+                "/api/jd",
+                json={"url": "https://jobs.example/1"},
+                headers={"X-LLM-Provider": "gemini", "X-LLM-Key": "g-key"},
+            )
+            unknown = self.client.post("/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM-Provider": "nope"})
+        self.assertEqual(self.models, ["server:llm7", "gemini:g-key"])
+        self.assertError(unknown, 400, "invalid_request")
+
+    def test_providers_lists_options_without_leaking_keys(self) -> None:
+        with patch.dict(os.environ, {"LLM7_API_KEY": "server-secret"}):
+            response = self.client.get("/api/providers")
+        body = response.json()
+        self.assertEqual({p["id"] for p in body["providers"]}, {"gemini", "llm7"})
+        self.assertIn(body["default"], {"gemini", "llm7"})
+        self.assertTrue(next(p for p in body["providers"] if p["id"] == "llm7")["shared_key"])
+        self.assertNotIn("server-secret", response.text)
+
+    def test_overloaded_provider_is_reported_by_name(self) -> None:
+        request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+        error = openai.InternalServerError("high demand", response=httpx.Response(503, request=request), body=None)
+        with (
+            patch.object(api, "fetch_page_text", return_value="Job page text " * 50),
+            patch.object(api.jd_extraction, "jd_extraction", side_effect=error),
+        ):
+            response = self.client.post("/api/jd", json={"url": "https://jobs.example/1"}, headers={"X-LLM-Provider": "gemini"})
+        self.assertError(response, 503, "llm_unavailable")
+        self.assertIn("Gemini is overloaded", response.json()["error"]["message"])
 
     def test_missing_server_key_asks_for_own_key(self) -> None:
         with (

@@ -1,6 +1,38 @@
 // Thin client for the step endpoints in api/index.py.
 
-export const KEY_STORAGE = "eazapply.llm7Key";
+const PROVIDER_STORAGE = "eazapply.provider";
+const keyStorage = (provider: string) => `eazapply.key.${provider}`;
+
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  model: string;
+  shared_key: boolean;
+  key_url: string;
+}
+
+export function getProvider(): string | null {
+  return localStorage.getItem(PROVIDER_STORAGE);
+}
+
+export function setProvider(provider: string): void {
+  localStorage.setItem(PROVIDER_STORAGE, provider);
+}
+
+/** The visitor's own key for a provider; kept only in this browser. */
+export function getKey(provider: string): string {
+  return localStorage.getItem(keyStorage(provider)) ?? "";
+}
+
+export function setKey(provider: string, key: string): void {
+  if (key.trim()) localStorage.setItem(keyStorage(provider), key.trim());
+  else localStorage.removeItem(keyStorage(provider));
+}
+
+export async function fetchProviders(): Promise<{ default: string; providers: ProviderInfo[] }> {
+  const response = await request("/api/providers", { method: "GET" });
+  return response.json();
+}
 
 export class ApiError extends Error {
   constructor(
@@ -16,8 +48,12 @@ export class ApiError extends Error {
 function headers(json: boolean): HeadersInit {
   const result: Record<string, string> = {};
   if (json) result["Content-Type"] = "application/json";
-  const key = localStorage.getItem(KEY_STORAGE)?.trim();
-  if (key) result["X-LLM7-Key"] = key;
+  const provider = getProvider();
+  if (provider) {
+    result["X-LLM-Provider"] = provider;
+    const key = getKey(provider);
+    if (key) result["X-LLM-Key"] = key;
+  }
   return result;
 }
 
@@ -41,7 +77,7 @@ async function request(path: string, init: RequestInit): Promise<Response> {
   if (response.status === 413) throw new ApiError("too_large", "That upload is too large.", 413);
   if (response.status === 429) {
     // Vercel's firewall rate limit on the shared key answers without our JSON body.
-    throw new ApiError("rate_limited", "The shared key's limit is used up for now. Add your own LLM7 key for unlimited runs.", 429);
+    throw new ApiError("rate_limited", "The shared key's limit is used up for now. Add your own API key for unlimited runs.", 429);
   }
   if (response.status === 504) throw new ApiError("timeout", "That step took too long. Retry it.", 504);
   throw new ApiError("server", `The server returned an error (HTTP ${response.status}). Retry.`, response.status);

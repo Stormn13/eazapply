@@ -30,11 +30,21 @@ import core.nodes.jd_to_resume as jd_to_resume  # noqa: E402
 import core.nodes.latex_to_pdf as latex_to_pdf  # noqa: E402
 import core.nodes.resume_to_latex as resume_to_latex  # noqa: E402
 from core.compiler import CompilerUnavailable, compile_latex, log_tail  # noqa: E402
-from core.models import create_llm7_model, default_model, get_model, model_config  # noqa: E402
+from core.models import (  # noqa: E402
+    PROVIDERS,
+    Provider,
+    create_model,
+    default_model,
+    default_provider_id,
+    get_model,
+    get_provider,
+    model_config,
+)
 from core.nodes.webscrap import ScrapeError, fetch_page_text  # noqa: E402
 from core.sources import SourceError, extract_pdf_text, format_sources  # noqa: E402
 
-KEY_HEADER = "X-LLM7-Key"
+KEY_HEADER = "X-LLM-Key"
+PROVIDER_HEADER = "X-LLM-Provider"
 
 MAX_SOURCE_FILES = 5
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -86,32 +96,47 @@ def _user_key(request: Request) -> str | None:
     return key or None
 
 
-def _llm_config(request: Request):
+def _provider(request: Request) -> Provider:
+    try:
+        return get_provider(request.headers.get(PROVIDER_HEADER, "").strip().lower() or None)
+    except ValueError as exc:
+        raise ApiError(400, "invalid_request", "Unknown AI provider.") from exc
+
+
+def _llm_config(request: Request, provider: Provider):
     """Model for this request: the user's own key if sent, else the server's key."""
     key = _user_key(request)
     if key:
-        return model_config(create_llm7_model(key))
+        return model_config(create_model(provider.id, key))
     try:
-        return model_config(default_model())
+        return model_config(default_model(provider.id))
     except ValueError as exc:
-        raise ApiError(503, "key_missing", "This server has no default LLM7 key. Add your own key in settings.") from exc
+        raise ApiError(
+            503, "key_missing", f"This server has no shared {provider.label} key. Add your own key in settings or pick another provider."
+        ) from exc
 
 
 def _run_llm_step(request: Request, step, state: dict) -> dict:
     """Run one node, mapping LLM failures to API errors. Never echoes the key."""
-    config = _llm_config(request)
+    provider = _provider(request)
+    config = _llm_config(request, provider)
     own_key = _user_key(request) is not None
+    name = provider.label
     try:
         return step(state, config)
     except (openai.AuthenticationError, openai.PermissionDeniedError) as exc:
         if own_key:
-            raise ApiError(401, "key_rejected", "LLM7 rejected your API key. Check it in settings.") from exc
-        raise ApiError(502, "llm_unavailable", "The writing service is unavailable right now. Try again soon.") from exc
+            raise ApiError(401, "key_rejected", f"{name} rejected your API key. Check it in settings.") from exc
+        raise ApiError(502, "llm_unavailable", f"{name} is unavailable right now. Try again soon or pick another provider.") from exc
     except openai.RateLimitError as exc:
-        who = "your key" if own_key else "this server"
-        raise ApiError(503, "llm_unavailable", f"LLM7 is rate-limiting {who}. Wait a minute and retry.") from exc
-    except (openai.APIConnectionError, openai.APITimeoutError, openai.APIStatusError) as exc:
-        raise ApiError(502, "llm_unavailable", "The writing service didn't respond. Try again.") from exc
+        who = "your key" if own_key else "the shared key"
+        raise ApiError(503, "llm_unavailable", f"{name} is rate-limiting {who}. Wait a minute and resume, or pick another provider.") from exc
+    except openai.APIStatusError as exc:
+        if exc.status_code == 503:
+            raise ApiError(503, "llm_unavailable", f"{name} is overloaded right now. Resume in a minute, or pick another provider.") from exc
+        raise ApiError(502, "llm_unavailable", f"{name} returned an error (HTTP {exc.status_code}). Try again.") from exc
+    except (openai.APIConnectionError, openai.APITimeoutError) as exc:
+        raise ApiError(502, "llm_unavailable", f"{name} didn't respond. Resume to try again.") from exc
     except ValueError as exc:
         # Nodes raise ValueError when the model's output is unusable (bad JSON, empty LaTeX, ...).
         raise ApiError(502, "llm_failed", f"The model returned unusable output; retry this step. ({exc})") from exc
@@ -200,6 +225,18 @@ class RepairRequest(BaseModel):
 @app.get("/api/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/api/providers")
+def providers():
+    """Providers the page can offer, and whether each has a shared server key. Keys never leave the server."""
+    return {
+        "default": default_provider_id(),
+        "providers": [
+            {"id": p.id, "label": p.label, "model": p.model, "shared_key": p.server_key() is not None, "key_url": p.key_url}
+            for p in PROVIDERS.values()
+        ],
+    }
 
 
 @app.post("/api/sources")

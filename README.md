@@ -38,23 +38,26 @@ Each step is a short, separate request (`POST /api/sources`, `/jd`, `/draft`, `/
 | Workflow steps shared by the API and CLI | [`core/`](core/) |
 | Command-line runner (LangGraph) | [`main.py`](main.py) |
 
-Resume text goes to [LLM7](https://llm7.io/) for writing, and LaTeX goes to [latex.ytotech.com](https://latex.ytotech.com) for rendering. The web page tells users this next to the upload box.
+Resume text goes to the AI provider picked in the page's settings, [Gemini](https://ai.google.dev/) or [LLM7](https://llm7.io/), for writing, and LaTeX goes to [latex.ytotech.com](https://latex.ytotech.com) for rendering. The web page tells users this next to the upload box.
 
 ## Deploy to Vercel
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FStormn13%2Feazapply&env=LLM7_API_KEY&envDescription=Server-side%20LLM7%20key%20used%20when%20visitors%20don%27t%20bring%20their%20own&envLink=https%3A%2F%2Fllm7.io)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FStormn13%2Feazapply&env=GEMINI_API_KEY&envDescription=Server-side%20Gemini%20key%20used%20when%20visitors%20don%27t%20bring%20their%20own&envLink=https%3A%2F%2Faistudio.google.com%2Fapikey)
 
 1. Click the button, or import the repository in Vercel. The project settings come from [`vercel.json`](vercel.json); keep the root directory as the repository root.
 2. Set the environment variables:
 
    | Variable | Required | Purpose |
    |---|---|---|
-   | `LLM7_API_KEY` | Recommended | The key used when a visitor doesn't add their own. Stays on the server. Without it, every visitor must bring a key. |
+   | `GEMINI_API_KEY` | At least one key recommended | Shared Gemini key, used when a visitor doesn't add their own. Stays on the server. |
+   | `LLM7_API_KEY` | | Shared LLM7 key. A provider without a shared key still works for visitors who bring their own. |
+   | `LLM_PROVIDER` | No | Default provider in the dropdown (`gemini` or `llm7`). Defaults to the first one with a key. |
+   | `GEMINI_MODEL`, `LLM7_MODEL` | No | Model overrides. Defaults: `gemini-2.5-flash` and LLM7's `default`. |
    | `LATEX_COMPILE_URL` | No | Your own [latex-on-http](https://github.com/YtoTech/latex-on-http) instance, if you don't want to use the public one. |
 
 3. Deploy, then open `https://<your-app>/api/health`. It should return `{"ok": true}`.
 4. **Protect your key with a firewall rule.** Go to **Firewall → Configure → New rule** and set:
-   - **If:** request path starts with `/api/`, **and** request header `X-LLM7-Key` is missing
+   - **If:** request path starts with `/api/`, **and** request header `X-LLM-Key` is missing
    - **Then:** rate limit with a fixed window of 10 minutes and 20 requests per IP, then deny
 
    One full run is about 6–15 requests, so this allows roughly one run per 10 minutes on your key. Visitors who add their own key in the page's settings aren't limited. If the rule editor can't match a missing header, apply the limit to all `/api/` requests.
@@ -68,7 +71,7 @@ The API also has these limits built in:
 
 - The API never compiles LaTeX locally. TeX can read any file the process can reach, including environment variables, so rendering always goes to the remote service.
 - The job-page fetcher accepts only `http(s)` URLs that resolve to public addresses, and checks again after each redirect.
-- A visitor's own key is stored in their browser's `localStorage`. It is sent with each request in the `X-LLM7-Key` header and never logged or stored by the server.
+- A visitor's own key is stored in their browser's `localStorage`. It is sent with each request in the `X-LLM-Key` header, with the chosen provider in `X-LLM-Provider`, and never logged or stored by the server.
 
 ## Local development
 
@@ -78,7 +81,7 @@ Requires Python 3.11+ and Node 20+.
 python -m venv .venv
 .venv/Scripts/activate            # Windows; on macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt uvicorn
-cp .env.example .env               # then set LLM7_API_KEY
+cp .env.example .env               # then set GEMINI_API_KEY and/or LLM7_API_KEY
 
 uvicorn api.index:app --reload --port 8000     # API, from the repository root
 npm --prefix web install
