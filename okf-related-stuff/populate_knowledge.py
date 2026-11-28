@@ -17,7 +17,7 @@ from typing import Any, Literal
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AuthenticationError, InternalServerError, RateLimitError
 from pydantic import BaseModel, Field, ValidationError
 
-from extras.models import LLM7_MODEL, create_ingestion_model
+from core.models import LLM7_MODEL, create_ingestion_model
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCE_DIR = ROOT / "user_data" / "career_sources"
