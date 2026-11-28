@@ -17,6 +17,7 @@
 \usepackage{CormorantGaramond}
 \usepackage{iftex}
 \ifPDFTeX
+  \usepackage[T1]{fontenc} % without this, "|" renders as an em dash
   \usepackage{charter}
 \else
   % Tectonic (XeTeX) cannot use the Type 1 Charter fonts; XCharter is the OpenType equivalent.

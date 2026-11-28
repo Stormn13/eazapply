@@ -2,106 +2,111 @@
 
 [Watch the YouTube demo](https://www.youtube.com/watch?v=4bEn4I3vJm8)
 
-EazApply tailors a resume to a job description, iteratively reviews the draft against the role, and generates a formatted PDF. It uses the LLM7 API for resume drafting, ATS-style scoring, LaTeX formatting, and limited LaTeX repair.
+EazApply tailors a resume to a job posting. Paste a job link and upload your existing resume PDFs. EazApply drafts a tailored resume using only facts from those PDFs, scores it against the role, revises it, and returns a typeset PDF. It runs as a web app on Vercel, or as a command-line tool.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    A[Job description URL] --> B[Fetch and extract page text]
-    B --> C[Summarize job requirements]
-    C --> D[Draft resume from source PDFs]
-    D --> E[Score resume and suggest improvements]
+    A[Job posting URL] --> B[Fetch page and summarize requirements]
+    S[Your resume PDFs] --> T[Extract text]
+    B --> D[Draft resume]
+    T --> D
+    D --> E[Score against the role]
     E -->|Revise| D
-    E -->|Target, plateau, regression, or iteration limit| F[Format with LaTeX template]
-    F --> G[Compile PDF]
+    E -->|Target, plateau, regression, or 5 drafts| F[Lay out best draft in LaTeX]
+    F --> G[Render PDF]
+    G -->|LaTeX error, up to 2 repairs| F
 ```
 
-The revision loop stops when the ATS-style score reaches **9.5/10**, the score improves by less than **0.1**, the score regresses, or the workflow has generated **five drafts**. The highest-scoring draft is used for final formatting.
+The revision loop stops when one of these happens:
+- the ATS-style score reaches **9.5/10**
+- the score improves by less than **0.1**
+- the score drops
+- five drafts have been written
 
-If LaTeX compilation fails, EazApply asks LLM7 to repair the source and retries up to two times. If compilation still fails, the `.tex` and compiler `.log` are retained for troubleshooting.
+The highest-scoring draft is laid out with [the LaTeX template](core/resume_format/format.tex). If the PDF fails to render, the model repairs the LaTeX up to two times.
 
-## Requirements
+### Web architecture
 
-- Python 3.10 or later
-- An [LLM7 API key](https://llm7.io/)
-- A LaTeX distribution that provides `pdflatex`, such as [MiKTeX](https://miktex.org/) or TeX Live
-- A job-description page that can be fetched without an authenticated browser session
+Each step is a short, separate request (`POST /api/sources`, `/jd`, `/draft`, `/score`, `/latex`, `/compile`, `/repair`). The **browser** holds the run's state and drives the loop. Every request finishes well inside Vercel's 300-second function limit, and nothing is stored on the server: no database, no saved files.
 
-## Setup
+| Piece | Where |
+|---|---|
+| Frontend (Vite + React) | [`web/`](web/) |
+| API (FastAPI, one Vercel function) | [`api/index.py`](api/index.py) |
+| Workflow steps shared by the API and CLI | [`core/`](core/) |
+| Command-line runner (LangGraph) | [`main.py`](main.py) |
 
-### 1. Clone the repository and create a virtual environment
+Resume text goes to [LLM7](https://llm7.io/) for writing, and LaTeX goes to [latex.ytotech.com](https://latex.ytotech.com) for rendering. The web page tells users this next to the upload box.
+
+## Deploy to Vercel
+
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FStormn13%2Feazapply&env=LLM7_API_KEY&envDescription=Server-side%20LLM7%20key%20used%20when%20visitors%20don%27t%20bring%20their%20own&envLink=https%3A%2F%2Fllm7.io)
+
+1. Click the button, or import the repository in Vercel. The project settings come from [`vercel.json`](vercel.json); keep the root directory as the repository root.
+2. Set the environment variables:
+
+   | Variable | Required | Purpose |
+   |---|---|---|
+   | `LLM7_API_KEY` | Recommended | The key used when a visitor doesn't add their own. Stays on the server. Without it, every visitor must bring a key. |
+   | `LATEX_COMPILE_URL` | No | Your own [latex-on-http](https://github.com/YtoTech/latex-on-http) instance, if you don't want to use the public one. |
+
+3. Deploy, then open `https://<your-app>/api/health`. It should return `{"ok": true}`.
+4. **Protect your key with a firewall rule.** Go to **Firewall → Configure → New rule** and set:
+   - **If:** request path starts with `/api/`, **and** request header `X-LLM7-Key` is missing
+   - **Then:** rate limit with a fixed window of 10 minutes and 20 requests per IP, then deny
+
+   One full run is about 6–15 requests, so this allows roughly one run per 10 minutes on your key. Visitors who add their own key in the page's settings aren't limited. If the rule editor can't match a missing header, apply the limit to all `/api/` requests.
+
+The API also has these limits built in:
+- up to 5 PDFs per run, 4 MB in total
+- caps on the size of each text input
+- 10 PDF renders per IP per 10 minutes, counted in memory on each instance
+
+### Security notes
+
+- The API never compiles LaTeX locally. TeX can read any file the process can reach, including environment variables, so rendering always goes to the remote service.
+- The job-page fetcher accepts only `http(s)` URLs that resolve to public addresses, and checks again after each redirect.
+- A visitor's own key is stored in their browser's `localStorage`. It is sent with each request in the `X-LLM7-Key` header and never logged or stored by the server.
+
+## Local development
+
+Requires Python 3.11+ and Node 20+.
 
 ```bash
-git clone https://github.com/Stormn13/eazapply.git
-cd eazapply
 python -m venv .venv
+.venv/Scripts/activate            # Windows; on macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt uvicorn
+cp .env.example .env               # then set LLM7_API_KEY
+
+uvicorn api.index:app --reload --port 8000     # API, from the repository root
+npm --prefix web install
+npm --prefix web run dev                       # frontend at http://localhost:5173; proxies /api to :8000
 ```
 
-Activate it:
+The API docs are at `http://localhost:8000/api/docs`.
 
-```powershell
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-```
+## Command-line use
+
+Put one or more resume PDFs anywhere under `user_data/` (for example `user_data/career_sources/`), then run:
 
 ```bash
-# macOS or Linux
-source .venv/bin/activate
+python main.py https://careers.example.com/jobs/1234
 ```
 
-### 2. Install Python dependencies
+The resume is saved to `user_data/generated/<role-name>.pdf`, with the `.tex` next to it. Existing files are never overwritten; a suffix such as `-2` is added instead.
+
+The CLI renders with local `pdflatex` if it's installed ([MiKTeX](https://miktex.org/) or TeX Live), and otherwise uses the remote service. To choose explicitly, set `LATEX_COMPILER=local` or `LATEX_COMPILER=remote`. If rendering still fails after the repairs, the failed `.tex` and its compiler log are kept in `user_data/generated/`.
+
+Some sites, including LinkedIn, block automated requests or require a login. Use a job page that's publicly accessible.
+
+## Tests
 
 ```bash
-python -m pip install --upgrade pip
-python -m pip install langgraph langchain-openai langchain-community langchain-core python-dotenv pydantic requests beautifulsoup4 pypdf
+python -m unittest discover -s tests -t .
+npm --prefix web run build        # type-checks the frontend
 ```
-
-### 3. Configure LLM7
-
-Create a `.env` file in the repository root:
-
-```dotenv
-LLM7_API_KEY=your_llm7_api_key
-```
-
-Keep the key private. `.env` is ignored by Git; do not commit it or paste the key into issues or logs.
-
-### 4. Add your source resumes
-
-Place one or more PDF resumes under `user_data/`. For example:
-
-```text
-user_data/
-└── career_sources/
-    ├── resume.pdf
-    └── project_resume.pdf
-```
-
-The workflow searches recursively under `user_data/` for source PDFs and excludes `user_data/generated/`, so previously generated resume PDFs are not reused as source material.
-
-### 5. Set the job-description URL
-
-Edit the `jd_link` value in `main.py` to the job posting you want to target. Some sites, including LinkedIn, may block automated requests or require a login; use a page that is publicly accessible to the application.
-
-## Run
-
-Ensure `pdflatex` is available on your `PATH`, then run:
-
-```bash
-python main.py
-```
-
-The terminal prints the path to the completed PDF. Generated files are saved in `user_data/generated/` and named from a short role label suggested by the model, for example:
-
-```text
-user_data/generated/
-├── machine-learning-intern.tex
-├── machine-learning-intern.pdf
-└── machine-learning-intern.log
-```
-
-If a name already exists, a numeric suffix is added (for example `machine-learning-intern-2.pdf`) instead of overwriting existing output. Generated artifacts are excluded from Git.
 
 ## Screenshots
 
@@ -109,25 +114,8 @@ Generated resume PDF using synthetic demo data:
 
 ![EazApply generated resume demo](docs/screenshots/eazapply-demo-1.png)
 
-Terminal output from a successful end-to-end run:
-
-![EazApply terminal workflow output, first part](docs/screenshots/eazapply-terminal-run-1.png)
-
-![EazApply terminal workflow output, final PDF](docs/screenshots/eazapply-terminal-run-2.png)
-
-The terminal images show a temporary instrumented copy of the runner using synthetic resume and job data; network and LLM calls were mocked. The repository's `main.py` was not changed.
-
-## Tests
-
-Run the focused workflow tests with:
-
-```bash
-python -m unittest discover -s tests -p "test_resume_workflow.py"
-```
-
 ## Notes
 
 - The ATS score is an LLM-generated estimate for comparing drafts, not a score from a specific employer's ATS.
-- Resume content is intended to be grounded in the supplied PDFs. Review the generated resume for accuracy before using it.
-- The LaTeX layout comes from [`resume_format/format.tex`](resume_format/format.tex). Update that file to customize the resume template.
-- PDF creation requires `pdflatex` and any packages used by the template. On a first MiKTeX compile, it may prompt to install missing LaTeX packages.
+- Resume content is meant to come only from the supplied PDFs. Review every line of the generated resume before you use it.
+- To change the layout, edit [`core/resume_format/format.tex`](core/resume_format/format.tex). It compiles with both pdflatex and XeLaTeX.

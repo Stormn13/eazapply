@@ -1,2 +1,10 @@
 .env
 user_data/generated/
+__pycache__/
+.venv/
+web/node_modules/
+web/dist/
+.vercel/
+user_data/*
+!user_data/.gitkeep
+*.tsbuildinfo

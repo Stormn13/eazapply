@@ -1,0 +1,12 @@
+# Local virtual environments (the folder named eazapply/ is a venv)
+eazapply/
+.venv/
+# Personal data and outputs: never upload
+user_data/
+.env
+# Not needed by the deployment
+tests/
+docs/
+web/node_modules/
+web/dist/
+**/__pycache__/

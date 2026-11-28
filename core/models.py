@@ -52,7 +52,3 @@ def model_config(model: Any) -> RunnableConfig:
 def get_model(config: RunnableConfig | None) -> Any:
     model = ((config or {}).get("configurable") or {}).get("llm")
     return model if model is not None else default_model()
-
-
-def create_ingestion_model(timeout_seconds: float) -> ChatOpenAI:
-    return create_llm7_model(_env_api_key(), request_timeout=timeout_seconds, max_retries=0)
